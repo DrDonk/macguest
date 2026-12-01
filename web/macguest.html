@@ -1,0 +1,2584 @@
+<!doctype html>
+<!--# {{VERSION}}-{{COMMIT}}
+# SPDX-FileCopyrightText: © 2023-2026 David Parsons
+# SPDX-License-Identifier: MIT
+-->
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
+        />
+        <title>OC4VM — VMware guestOS Configuration</title>
+        <style>
+            :root {
+                --bg: #101319;
+                --panel: #171b23;
+                --panel-alt: #1d222b;
+                --border: #2a303c;
+                --border-soft: #20252f;
+                --text: #e5e7eb;
+                --text-dim: #8b93a1;
+                --text-faint: #808898; /* 4.8:1 on panels (WCAG AA) */
+                --accent: #f2a65a;
+                --accent-dim: #7a5a30;
+                --accent-bg: rgba(242, 166, 90, 0.1);
+                --green: #6ee7b7;
+                --green-bg: rgba(110, 231, 183, 0.08);
+                --red: #ef6b6b;
+                --red-bg: rgba(239, 107, 107, 0.08);
+                --blue: #7dabf8;
+                --blue-bg: rgba(125, 171, 248, 0.08);
+                --mono:
+                    ui-monospace, "JetBrains Mono", "SF Mono", "Cascadia Code",
+                    "Fira Code", Menlo, Consolas, monospace;
+                --radius: 6px;
+            }
+
+            * {
+                box-sizing: border-box;
+            }
+
+            html,
+            body {
+                margin: 0;
+                min-height: 100vh;
+                background:
+                    radial-gradient(
+                        circle at 15% 0%,
+                        rgba(242, 166, 90, 0.05),
+                        transparent 45%
+                    ),
+                    radial-gradient(
+                        circle at 85% 100%,
+                        rgba(110, 231, 183, 0.04),
+                        transparent 45%
+                    ),
+                    var(--bg);
+                color: var(--text);
+                font-family: var(--mono);
+                font-size: 14px;
+                line-height: 1.5;
+                display: flex;
+                align-items: flex-start;
+                justify-content: center;
+                padding: 48px 20px;
+            }
+
+            /* html and body are both flex containers (rule above), so body is a
+               flex item of html: let it shrink to the screen width on phones */
+            body {
+                min-width: 0;
+            }
+            .wrap {
+                width: 100%;
+                max-width: 640px;
+                /* flex item: allow shrinking below its content width so long
+                   diff lines scroll inside their box on narrow screens */
+                min-width: 0;
+            }
+
+            .eyebrow {
+                color: var(--text-faint);
+                font-size: 12px;
+                letter-spacing: 0.08em;
+                text-transform: uppercase;
+                margin-bottom: 6px;
+            }
+
+            h1 {
+                font-size: 19px;
+                font-weight: 600;
+                margin: 0 0 22px 0;
+                color: var(--text);
+            }
+            h1 .dim {
+                color: var(--text-dim);
+                font-weight: 400;
+            }
+
+            .panel {
+                background: var(--panel);
+                border: 1px solid var(--border);
+                border-radius: var(--radius);
+                overflow: hidden;
+            }
+
+            .panel + .panel {
+                margin-top: 16px;
+            }
+
+            .titlebar {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                padding: 9px 14px;
+                background: var(--panel-alt);
+                border-bottom: 1px solid var(--border-soft);
+                font-size: 12.5px;
+                color: var(--text-dim);
+            }
+            .titlebar .prompt {
+                color: var(--accent);
+            }
+            .titlebar .prompt::before {
+                color: var(--text-faint);
+            }
+
+            /* collapsible panels (native <details>, no script needed) */
+            details.collapsible > summary {
+                cursor: pointer;
+                list-style: none;
+                user-select: none;
+            }
+            details.collapsible > summary::-webkit-details-marker {
+                display: none;
+            }
+            details.collapsible > summary .prompt::after {
+                content: " \25B8";
+                color: var(--text-faint);
+            }
+            details.collapsible[open] > summary .prompt::after {
+                content: " \25BE";
+            }
+            details.collapsible > summary .toggle-hint::after {
+                content: "show";
+                font-size: 11px;
+                color: var(--text-faint);
+            }
+            details.collapsible[open] > summary .toggle-hint::after {
+                content: "hide";
+            }
+            details.collapsible:not([open]) > summary {
+                border-bottom: none;
+            }
+            details.collapsible > summary:hover .toggle-hint::after {
+                color: var(--text-dim);
+            }
+            details.collapsible > summary:focus-visible {
+                outline: 2px solid var(--accent);
+                outline-offset: -2px;
+            }
+
+            .status-pill {
+                font-size: 11px;
+                padding: 2px 9px;
+                border-radius: 999px;
+                border: 1px solid var(--border);
+                color: var(--text-faint);
+                letter-spacing: 0.03em;
+            }
+            .status-pill.ready {
+                color: var(--text-dim);
+            }
+            .status-pill.dirty {
+                color: var(--accent);
+                border-color: var(--accent-dim);
+                background: var(--accent-bg);
+            }
+            .status-pill.saved {
+                color: var(--green);
+                border-color: rgba(110, 231, 183, 0.3);
+                background: var(--green-bg);
+            }
+
+            .body {
+                padding: 18px;
+            }
+
+            .row {
+                display: flex;
+                gap: 10px;
+                align-items: center;
+            }
+            .row > * {
+                min-width: 0; /* let long <select> options shrink on phones */
+            }
+
+            .field {
+                margin-bottom: 16px;
+            }
+            .field:last-child {
+                margin-bottom: 0;
+            }
+
+            .label {
+                font-size: 11.5px;
+                color: var(--text-faint);
+                text-transform: uppercase;
+                letter-spacing: 0.06em;
+                margin-bottom: 7px;
+                display: block;
+            }
+            .label .opt {
+                text-transform: none;
+                letter-spacing: 0;
+                color: var(--text-faint);
+                font-size: 11px;
+            }
+
+            .path-box {
+                flex: 1;
+                background: var(--bg);
+                border: 1px solid var(--border);
+                border-radius: var(--radius);
+                padding: 9px 11px;
+                color: var(--text-dim);
+                font-size: 13px;
+                overflow-x: auto;
+                white-space: nowrap;
+                min-width: 0;
+            }
+            .path-box.empty {
+                color: var(--text-faint);
+                font-style: italic;
+            }
+            .path-box.set {
+                color: var(--text);
+            }
+
+            button {
+                font-family: var(--mono);
+                font-size: 13px;
+                border-radius: var(--radius);
+                border: 1px solid var(--border);
+                background: var(--panel-alt);
+                color: var(--text);
+                padding: 9px 16px;
+                cursor: pointer;
+                transition:
+                    border-color 0.12s ease,
+                    background 0.12s ease,
+                    color 0.12s ease;
+                white-space: nowrap;
+            }
+            button:hover:not(:disabled) {
+                border-color: var(--text-faint);
+            }
+            button:focus-visible {
+                outline: 2px solid var(--accent);
+                outline-offset: 2px;
+            }
+            button:disabled {
+                opacity: 0.4;
+                cursor: not-allowed;
+            }
+
+            button.primary {
+                background: var(--accent);
+                border-color: var(--accent);
+                color: #1a1305;
+                font-weight: 600;
+            }
+            button.primary:hover:not(:disabled) {
+                background: #f5b476;
+                border-color: #f5b476;
+            }
+            button.primary:disabled {
+                background: var(--panel-alt);
+                border-color: var(--border);
+                color: var(--text-faint);
+                opacity: 1;
+            }
+
+            button.small {
+                padding: 7px 12px;
+                font-size: 12px;
+            }
+            button.ghost-blue {
+                color: var(--blue);
+                border-color: rgba(125, 171, 248, 0.3);
+            }
+            button.ghost-blue.active {
+                background: var(--blue-bg);
+            }
+
+            .current-line {
+                font-size: 13px;
+                color: var(--text-dim);
+                padding: 10px 12px;
+                background: var(--bg);
+                border: 1px solid var(--border);
+                border-radius: var(--radius);
+            }
+            .current-line .val {
+                color: var(--text);
+            }
+            .current-line.warn {
+                color: var(--red);
+                border-color: rgba(239, 107, 107, 0.25);
+                background: var(--red-bg);
+            }
+            .current-line.warn .val {
+                color: var(--red);
+            }
+
+            select,
+            input[type="text"] {
+                width: 100%;
+                font-family: var(--mono);
+                font-size: 13px;
+                color: var(--text);
+                background: var(--bg);
+                border: 1px solid var(--border);
+                border-radius: var(--radius);
+                padding: 9px 11px;
+            }
+            select {
+                appearance: none;
+                -webkit-appearance: none;
+                background-image:
+                    linear-gradient(
+                        45deg,
+                        transparent 50%,
+                        var(--text-faint) 50%
+                    ),
+                    linear-gradient(
+                        135deg,
+                        var(--text-faint) 50%,
+                        transparent 50%
+                    );
+                background-position:
+                    calc(100% - 18px) center,
+                    calc(100% - 13px) center;
+                background-size:
+                    5px 5px,
+                    5px 5px;
+                background-repeat: no-repeat;
+            }
+            select:disabled,
+            input[type="text"]:disabled {
+                color: var(--text-faint);
+                cursor: not-allowed;
+            }
+            select:focus-visible,
+            input[type="text"]:focus-visible {
+                outline: 2px solid var(--accent);
+                outline-offset: 1px;
+            }
+            input[type="text"]::placeholder {
+                color: var(--text-faint);
+            }
+
+            .diff-empty {
+                padding: 8px 12px;
+                color: var(--text-faint);
+            }
+            .diff {
+                font-size: 13px;
+                border: 1px solid var(--border);
+                border-radius: var(--radius);
+                overflow: hidden;
+            }
+            .diff-line {
+                padding: 8px 12px;
+                white-space: pre;
+                overflow-x: auto;
+                border-bottom: 1px solid var(--border-soft);
+            }
+            .diff-line:last-child {
+                border-bottom: none;
+            }
+            .diff-line.rm {
+                background: var(--red-bg);
+                color: var(--red);
+            }
+            .diff-line.add {
+                background: var(--green-bg);
+                color: var(--green);
+            }
+
+            .checkbox-row {
+                display: flex;
+                align-items: center;
+                gap: 9px;
+                font-size: 13px;
+                color: var(--text-dim);
+                user-select: none;
+            }
+            .checkbox-row input {
+                width: 15px;
+                height: 15px;
+                accent-color: var(--accent);
+                cursor: pointer;
+            }
+            .checkbox-row label {
+                cursor: pointer;
+            }
+
+            .actions {
+                display: flex;
+                gap: 10px;
+                margin-top: 18px;
+            }
+            .actions button {
+                flex: 1;
+            }
+
+            .log {
+                padding: 11px 14px;
+                font-size: 12.5px;
+                border-top: 1px solid var(--border-soft);
+                color: var(--text-faint);
+                min-height: 16px;
+            }
+            .log:empty {
+                display: none;
+            }
+            .log.error {
+                color: var(--red);
+            }
+            .log.success {
+                color: var(--green);
+            }
+
+            .footnote {
+                margin-top: 18px;
+                font-size: 12px;
+                color: var(--text-faint);
+                line-height: 1.6;
+            }
+            .footnote strong {
+                color: var(--text-dim);
+                font-weight: 600;
+            }
+            .footnote code {
+                background: var(--panel-alt);
+                border: 1px solid var(--border-soft);
+                border-radius: 3px;
+                padding: 1px 5px;
+                color: var(--text-dim);
+            }
+
+            .info-grid {
+                display: grid;
+                grid-template-columns: auto 1fr;
+                gap: 6px 14px;
+                font-size: 12.5px;
+                padding: 10px 12px;
+                background: var(--bg);
+                border: 1px solid var(--border);
+                border-radius: var(--radius);
+                margin-bottom: 14px;
+            }
+            .info-grid .k {
+                color: var(--text-faint);
+            }
+            .info-grid .v {
+                color: var(--text-dim);
+            }
+
+            .disclosure {
+                font-size: 12px;
+                color: var(--text-faint);
+                line-height: 1.6;
+                background: var(--bg);
+                border: 1px solid var(--border);
+                border-radius: var(--radius);
+                padding: 10px 12px;
+                margin-top: 14px;
+            }
+            .disclosure strong {
+                color: var(--text-dim);
+            }
+            .disclosure code {
+                background: var(--panel-alt);
+                border: 1px solid var(--border-soft);
+                border-radius: 3px;
+                padding: 1px 5px;
+                color: var(--text-dim);
+            }
+
+            input[type="file"] {
+                display: none;
+            }
+
+            /* drag-and-drop highlight */
+            body.drop-active .wrap {
+                outline: 2px dashed var(--accent);
+                outline-offset: 12px;
+                border-radius: var(--radius);
+            }
+            .save-warn {
+                font-size: 12px;
+                margin-top: 14px;
+                padding: 9px 12px;
+                border-radius: var(--radius);
+                border: 1px solid var(--border);
+                color: var(--text-dim);
+                background: var(--bg);
+            }
+            .save-warn.warn {
+                color: var(--red);
+                border-color: rgba(239, 107, 107, 0.25);
+                background: var(--red-bg);
+            }
+
+            /* NVRAM (VmwareNvram driver) card */
+            .chips {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 6px;
+                margin-top: 8px;
+            }
+            .chips button {
+                padding: 5px 10px;
+                font-size: 12px;
+                color: var(--text-dim);
+            }
+            .chips button.active {
+                color: var(--accent);
+                border-color: var(--accent-dim);
+                background: var(--accent-bg);
+            }
+            .flag-grid {
+                display: grid;
+                grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+                gap: 7px 16px;
+                margin-top: 10px;
+            }
+            .flag-grid .checkbox-row {
+                font-size: 12.5px;
+            }
+            .flag-grid .bit {
+                color: var(--text-faint);
+                font-size: 11px;
+                margin-left: auto;
+            }
+            .flag-grid .checkbox-row.disabled {
+                opacity: 0.45;
+            }
+            .hint {
+                font-size: 11.5px;
+                margin-top: 6px;
+                color: var(--text-faint);
+            }
+            .hint.warn {
+                color: var(--red);
+            }
+            .nv-summary {
+                margin-top: 10px;
+                line-height: 1.6;
+            }
+
+            @media (max-width: 480px) {
+                /* padding is applied to both html and body; halve it on phones */
+                html,
+                body {
+                    padding: 24px 6px;
+                }
+                .row {
+                    flex-wrap: wrap;
+                }
+                .actions {
+                    flex-direction: column;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <div class="wrap">
+            <div class="eyebrow">VMware · Virtual Machine Configuration</div>
+            <h1>
+                OC4VM
+                <span class="dim">— VMX Configuration</span>
+            </h1>
+
+            <div class="panel">
+                <div class="titlebar">
+                    <span class="prompt">macOS guest version</span>
+                    <span class="status-pill ready" id="statusPill" role="status" aria-live="polite">idle</span>
+                </div>
+
+                <div class="body">
+                    <div class="field">
+                        <span class="label">VMX file</span>
+                        <div class="row">
+                            <div class="path-box empty" id="pathBox">
+                                no file selected
+                            </div>
+                            <button id="openBtn">Open…</button>
+                            <button id="closeBtn" disabled>Close</button>
+                        </div>
+                    </div>
+
+                    <div class="field">
+                        <span class="label">Current guestOS</span>
+                        <div class="current-line" id="currentLine">
+                            not available
+                        </div>
+                    </div>
+
+                    <div class="field">
+                        <label class="label" for="versionSelect">New guestOS</label>
+                        <select id="versionSelect" disabled>
+                            <option value="">Select a macOS version…</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <details class="panel collapsible" id="identityPanel">
+                <summary class="titlebar">
+                    <span class="prompt">Create iMac 2019 identifiers</span>
+                    <span class="toggle-hint"></span>
+                </summary>
+                <div class="body">
+                    <div class="label">
+                        Apple hardware identity
+                    </div>
+                    <div style="height: 6px"></div>
+
+                    <div class="field">
+                        <span class="label">Current identity in VMX</span>
+                        <div class="current-line" id="identityCurrent">
+                            not available
+                        </div>
+                    </div>
+
+                    <div class="field">
+                        <span class="label"
+                            >Manufacture year / week
+                            <span class="opt"
+                                >(randomized each generate)</span
+                            ></span
+                        >
+                        <div class="row">
+                            <input
+                                type="text"
+                                id="yearInput"
+                                value="2020"
+                                placeholder="Year"
+                                readonly
+                                autocomplete="off"
+                                spellcheck="false"
+                                style="max-width: 90px"
+                            />
+                            <input
+                                type="text"
+                                id="weekInput"
+                                value=""
+                                placeholder="Week"
+                                readonly
+                                autocomplete="off"
+                                spellcheck="false"
+                            />
+                        </div>
+                    </div>
+
+                    <div class="field">
+                        <label class="label" for="serialInput">Serial number</label>
+                        <div class="row">
+                            <input
+                                type="text"
+                                id="serialInput"
+                                placeholder="Generated on click"
+                                readonly
+                                autocomplete="off"
+                                spellcheck="false"
+                            />
+                        </div>
+                    </div>
+
+                    <div class="field">
+                        <label class="label" for="mlbInput">MLB (board serial)</label>
+                        <input
+                            type="text"
+                            id="mlbInput"
+                            placeholder="Generated on click"
+                            readonly
+                            autocomplete="off"
+                            spellcheck="false"
+                        />
+                        <div
+                            id="mlbCheck"
+                            style="
+                                font-size: 11.5px;
+                                margin-top: 6px;
+                                color: var(--text-faint);
+                            "
+                        ></div>
+                    </div>
+
+                    <div class="field">
+                        <label class="label" for="romInput">ROM (NVRAM)</label>
+                        <div class="row">
+                            <input
+                                type="text"
+                                id="romInput"
+                                placeholder="Generated on click"
+                                readonly
+                                autocomplete="off"
+                                spellcheck="false"
+                            />
+                        </div>
+                    </div>
+                    <div class="field">
+                        <div class="checkbox-row">
+                            <input type="checkbox" id="cloakCheck" disabled />
+                            <label for="cloakCheck">Cloak VM (hide the hypervisor from macOS)</label>
+                        </div>
+                        <div class="hint" id="cloakHint"></div>
+                    </div>
+
+                    <div class="field">
+                        <button
+                            id="serialBtn"
+                            class="ghost-blue"
+                            style="width: 100%"
+                        >
+                            Generate new identity
+                        </button>
+                        <div class="hint" style="text-align: center">
+                            Generating stages the new values; review them in
+                            the diff before saving.
+                        </div>
+                    </div>
+                </div>
+            </details>
+
+            <details class="panel collapsible" id="nvramPanel">
+                <summary class="titlebar">
+                    <span class="prompt">NVRAM boot variables</span>
+                    <span class="toggle-hint"></span>
+                </summary>
+                <div class="body">
+                    <div class="field">
+                        <label class="label" for="bootArgsMode">boot-args</label>
+                        <select id="bootArgsMode" disabled>
+                            <option value="none">Not set by VMX</option>
+                            <option value="set">Set from VMX</option>
+                            <option value="delete">Delete from NVRAM</option>
+                        </select>
+                        <select id="bootArgsPreset" disabled style="margin-top: 8px"></select>
+                        <input
+                            type="text"
+                            id="bootArgsInput"
+                            placeholder="keepsyms=1 -no_compat_check -no_panic_dialog"
+                            autocomplete="off"
+                            spellcheck="false"
+                            disabled
+                            style="margin-top: 8px"
+                        />
+                        <div class="chips" id="bootArgsChips"></div>
+                        <div class="hint" id="bootArgsHint"></div>
+                    </div>
+
+                    <div class="field">
+                        <label class="label" for="csrMode">csr-active-config (SIP)</label>
+                        <select id="csrMode" disabled>
+                            <option value="none">Not set by VMX</option>
+                            <option value="set">Set from VMX</option>
+                            <option value="delete">Delete from NVRAM</option>
+                        </select>
+                        <div class="row" style="margin-top: 8px">
+                            <select id="csrPreset" disabled></select>
+                            <input
+                                type="text"
+                                id="csrValueInput"
+                                placeholder="0x7f"
+                                autocomplete="off"
+                                spellcheck="false"
+                                disabled
+                                style="max-width: 130px"
+                            />
+                        </div>
+                        <div class="flag-grid" id="csrFlags"></div>
+                        <div
+                            class="current-line nv-summary"
+                            id="csrSummary"
+                        ></div>
+                        <div class="hint" id="csrHint"></div>
+                    </div>
+
+                </div>
+            </details>
+
+            <div class="panel" id="diffPanel">
+                <div class="titlebar">
+                    <span class="prompt">diff</span>
+                    <span></span>
+                </div>
+                <div class="body">
+                    <div class="diff" id="diffBox"></div>
+                    <div
+                        class="field"
+                        id="backupField"
+                        style="
+                            display: none;
+                            margin-top: 14px;
+                            margin-bottom: 0;
+                        "
+                    >
+                        <div class="checkbox-row">
+                            <input type="checkbox" id="backupCheck" checked />
+                            <label for="backupCheck"
+                                >Create a backup before saving</label
+                            >
+                        </div>
+                    </div>
+                    <div class="save-warn" id="saveWarn">
+                        Power the VM off (not suspended) before saving —
+                        VMware rewrites the .vmx while the VM is running.
+                    </div>
+                    <div class="actions">
+                        <button id="resetBtn" disabled>Discard changes</button>
+                        <button class="primary" id="saveBtn" disabled>
+                            Save changes
+                        </button>
+                    </div>
+                </div>
+                <div class="log" id="logLine" role="status" aria-live="polite"></div>
+            </div>
+
+            <div class="footnote" id="modeNote"></div>
+        </div>
+
+        <input type="file" id="hiddenFileInput" accept=".vmx" />
+
+        <script>
+            (function () {
+                // ================================================================
+                // HOW THIS PAGE WORKS
+                //
+                // Everything runs in the browser; nothing is uploaded anywhere.
+                //
+                // 1. Open: the .vmx file is read as plain text into `originalText`.
+                //    In Chrome/Edge/Brave we also keep a `fileHandle` so the file can
+                //    be written back in place; other browsers use download mode.
+                // 2. Edit: each card (guestOS, identity, NVRAM) never touches the
+                //    text directly. It records the keys it wants to change in
+                //    `pendingChanges` (key -> new value, or null to remove the line).
+                // 3. Review: the diff panel shows `pendingChanges` against the file.
+                // 4. Save: `saveFile()` applies every pending change to the text with
+                //    `setVmxKey()` and writes it back (optionally with a .bak copy).
+                //
+                // .vmx format: one `key = "value"` per line. Keys are
+                // case-insensitive. A value can't contain a raw `"` or `|`; VMware
+                // writes those as |22 and |7C (see vmxEncode/vmxDecode).
+                //
+                // Sections below: constants · identity generation · state and
+                // elements · VMX text helpers · rendering · opening files ·
+                // identity card · saving · NVRAM card · page-level behaviour.
+                // ================================================================
+
+                // ---------------------------------------------------------------
+                // Constants
+                // ---------------------------------------------------------------
+                const MACOS_VERSIONS = [
+                    ["darwin25-64", "macOS 26.0 (Tahoe)"],
+                    ["darwin24-64", "macOS 15.0 (Sequoia)"],
+                    ["darwin23-64", "macOS 14.0 (Sonoma)"],
+                    ["darwin22-64", "macOS 13.0 (Ventura)"],
+                    ["darwin21-64", "macOS 12.0 (Monterey)"],
+                    ["darwin20-64", "macOS 11.0 (Big Sur)"],
+                    ["darwin19-64", "macOS 10.15 (Catalina)"],
+                    ["darwin18-64", "macOS 10.14 (Mojave)"],
+                    ["darwin17-64", "macOS 10.13 (High Sierra)"],
+                    ["darwin16-64", "MacOS 10.12 (Sierra)"],
+                    ["darwin15-64", "OS X 10.11 (El Capitan)"],
+                    ["darwin14-64", "OS X 10.10 (Yosemite)"],
+                    ["darwin13-64", "OS X 10.9 (Mavericks)"],
+                    ["darwin12-64", "OS X 10.8 (Mountain Lion)"],
+                    ["darwin11-64", "Mac OS X 10.7 (Lion)"],
+                    ["darwin11", "Mac OS X 10.7 (Lion 32-bit)"],
+                    ["darwin10-64", "Mac OS X 10.6 (Snow Leopard)"],
+                    ["darwin10", "Mac OS X 10.6 (Snow Leopard 32-bit)"],
+                    ["darwin-64", "Mac OS X 10.5 (Leopard)"],
+                    ["darwin", "Mac OS X 10.5 (Leopard 32-bit)"],
+                ];
+                const VERSION_MAP = Object.fromEntries(MACOS_VERSIONS);
+
+                // order matches spoof.sh's vmxtool set sequence
+                const SPOOF_KEYS = [
+                    "__Apple_Model_Start__",
+                    "board-id",
+                    "hw.model",
+                    "serialNumber",
+                    "efi.nvram.var.MLB",
+                    "efi.nvram.var.ROM",
+                    "__Apple_Model_End__",
+                ];
+                const SPOOF_STATIC = {
+                    __Apple_Model_Start__: "iMac 2019",
+                    "board-id": "Mac-63001698E7A34814",
+                    "hw.model": "iMac19,2",
+                    __Apple_Model_End__: "iMac 2019",
+                };
+
+                // ---------------------------------------------------------------
+                // Identity generation (Apple serial / MLB / ROM)
+                // ---------------------------------------------------------------
+                // --- Apple serial/MLB encoding, per acidanthera OpenCorePkg FORMAT.md ---
+                // Base-34 alphabet (no I, no O)
+                const BASE34 = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+                // Year letters, cycling every 10 years from 2010 (2020 reuses 2010's letters)
+                const YEAR_CHARS = "CDFGHJKLMN";
+                // Generic Apple assembly location codes — narrowed to what's verified for this
+                // specific model (per user-supplied, multi-source-checked reference data)
+                const COUNTRY_CODES = ["C02"];
+                // Real iMac19,2 product codes (cross-checked against public modelinfo tables + user-supplied macserial data)
+                const IMAC19_2_MODEL_CODES = ["JWDW"];
+                // Real iMac19,2 board/EEEE code, confirmed via user-supplied macserial data
+                const IMAC19_2_BOARD_CODE = "KGQG";
+                // iMac19,2 real production years
+                const IMAC19_2_YEAR_RANGE = [2019, 2020];
+
+                // MLB random-block pools (cross-validated reference data)
+                const MLB_BLOCK1 = [
+                    "200",
+                    "600",
+                    "403",
+                    "404",
+                    "405",
+                    "303",
+                    "108",
+                    "207",
+                    "609",
+                    "501",
+                    "306",
+                    "102",
+                    "701",
+                    "301",
+                ];
+                const MLB_BLOCK2 = Array.from(BASE34).map((c) => "Q" + c);
+
+                // Cryptographically secure random helpers (mirrors Python's `secrets` module)
+                function secureRandBelow(n) {
+                    const arr = new Uint32Array(1);
+                    const max = Math.floor(0xffffffff / n) * n;
+                    let x;
+                    do {
+                        crypto.getRandomValues(arr);
+                        x = arr[0];
+                    } while (x >= max);
+                    return x % n;
+                }
+                function randChoice(arr) {
+                    return arr[secureRandBelow(arr.length)];
+                }
+                function randInt(min, max) {
+                    return min + secureRandBelow(max - min + 1);
+                }
+
+                function encodeYearWeek(year, week) {
+                    const decadeOffset = (((year - 2010) % 10) + 10) % 10;
+                    let yearChar, weekIndex;
+                    if (week <= 26) {
+                        yearChar = YEAR_CHARS[decadeOffset];
+                        weekIndex = week;
+                    } else {
+                        yearChar = YEAR_CHARS[(decadeOffset + 1) % 10];
+                        weekIndex = week - 26;
+                    }
+                    return [yearChar, BASE34[weekIndex]];
+                }
+
+                function encodeLine(line) {
+                    const d1 = Math.floor(line / (34 * 34));
+                    const d2 = Math.floor(line / 34) % 34;
+                    const d3 = line % 34;
+                    return BASE34[d1] + BASE34[d2] + BASE34[d3];
+                }
+
+                // Shared manufacturing data so serial + MLB agree on year/week (no half-year ambiguity)
+                function randomManufacturingData(year, week) {
+                    const [yearLo, yearHi] = IMAC19_2_YEAR_RANGE;
+                    return {
+                        country: randChoice(COUNTRY_CODES),
+                        year:
+                            year ||
+                            yearLo + secureRandBelow(yearHi - yearLo + 1),
+                        week: week || 1 + secureRandBelow(52),
+                        line: secureRandBelow(3400),
+                        modelCode: randChoice(IMAC19_2_MODEL_CODES),
+                    };
+                }
+
+                function buildAppleSerial(mfg) {
+                    const [yearChar, weekChar] = encodeYearWeek(
+                        mfg.year,
+                        mfg.week,
+                    );
+                    const lineStr = encodeLine(mfg.line);
+                    return (
+                        mfg.country +
+                        yearChar +
+                        weekChar +
+                        lineStr +
+                        mfg.modelCode
+                    );
+                }
+
+                function buildAppleMlb(mfg, boardCode) {
+                    const yearDec = String(mfg.year % 10);
+                    const weekDec = String(mfg.week).padStart(2, "0");
+                    const block1 = randChoice(MLB_BLOCK1);
+                    const block2 = randChoice(MLB_BLOCK2);
+                    // 15-char prefix (everything except the final checksum block)
+                    const prefix =
+                        mfg.country +
+                        yearDec +
+                        weekDec +
+                        block1 +
+                        block2 +
+                        boardCode;
+                    let prefixSum = 0;
+                    for (let i = 0; i < prefix.length; i++) {
+                        const weight = (i & 1) === (17 & 1) ? 3 : 1;
+                        prefixSum += weight * BASE34.indexOf(prefix[i]);
+                    }
+                    // Block3 = "0{c}": '0' contributes 0 regardless of weight, c solves the checksum
+                    const j16 = ((-prefixSum % 34) + 34) % 34;
+                    return prefix + "0" + BASE34[j16];
+                }
+
+                function generateIdentityPair(year, week) {
+                    const mfg = randomManufacturingData(year, week);
+                    return {
+                        serial: buildAppleSerial(mfg),
+                        mlb: buildAppleMlb(mfg, IMAC19_2_BOARD_CODE),
+                        mfg,
+                    };
+                }
+
+                function mlbChecksumInfo(mlb) {
+                    const clean = mlb.trim().toUpperCase();
+                    if (!clean) return { state: "empty" };
+                    if (clean.length !== 17 && clean.length !== 13) {
+                        return {
+                            state: "warn",
+                            message: `${clean.length} characters — expected 13 or 17`,
+                        };
+                    }
+                    let checksum = 0;
+                    for (let i = 0; i < clean.length; i++) {
+                        const idx = BASE34.indexOf(clean[i]);
+                        if (idx === -1) {
+                            return {
+                                state: "warn",
+                                message: `invalid character "${clean[i]}" (Apple's alphabet excludes I and O)`,
+                            };
+                        }
+                        const weight = (i & 1) === (clean.length & 1) ? 3 : 1;
+                        checksum += weight * idx;
+                    }
+                    return checksum % 34 === 0
+                        ? { state: "ok", message: "checksum valid" }
+                        : {
+                              state: "bad",
+                              message:
+                                  "checksum does not validate — likely not a genuine macserial output",
+                          };
+                }
+
+                // ---------------------------------------------------------------
+                // State and elements
+                // ---------------------------------------------------------------
+                const apiSupported = "showOpenFilePicker" in window;
+                // Set when the page is served by the macguest program, which
+                // opens and saves files for it (see helperCall).
+                const helperMeta = document.querySelector('meta[name="macguest"]');
+                const helperToken = helperMeta ? helperMeta.content : null;
+
+                // state
+                let fileHandle = null;
+                let helperPath = null; // full path of a file opened through the helper
+                let fileName = "";
+                let originalText = null;
+                let pendingChanges = {}; // vmxKey -> new value string
+
+                // elements
+                const openBtn = document.getElementById("openBtn");
+                const pathBox = document.getElementById("pathBox");
+                const currentLine = document.getElementById("currentLine");
+                const versionSelect = document.getElementById("versionSelect");
+
+                const yearInput = document.getElementById("yearInput");
+                const weekInput = document.getElementById("weekInput");
+                const serialInput = document.getElementById("serialInput");
+                const serialBtn = document.getElementById("serialBtn");
+                const cloakCheck = document.getElementById("cloakCheck");
+                const cloakHint = document.getElementById("cloakHint");
+                const mlbInput = document.getElementById("mlbInput");
+                const mlbCheck = document.getElementById("mlbCheck");
+                const romInput = document.getElementById("romInput");
+                const closeBtn = document.getElementById("closeBtn");
+                const identityCurrent = document.getElementById("identityCurrent");
+                const saveWarn = document.getElementById("saveWarn");
+
+                const bootArgsMode = document.getElementById("bootArgsMode");
+                const bootArgsInput = document.getElementById("bootArgsInput");
+                const bootArgsChips = document.getElementById("bootArgsChips");
+                const bootArgsPreset = document.getElementById("bootArgsPreset");
+                const bootArgsHint = document.getElementById("bootArgsHint");
+                const csrMode = document.getElementById("csrMode");
+                const csrPreset = document.getElementById("csrPreset");
+                const csrValueInput = document.getElementById("csrValueInput");
+                const csrFlags = document.getElementById("csrFlags");
+                const csrSummary = document.getElementById("csrSummary");
+                const csrHint = document.getElementById("csrHint");
+
+                const diffBox = document.getElementById("diffBox");
+                const backupField = document.getElementById("backupField");
+                const backupCheck = document.getElementById("backupCheck");
+                const saveBtn = document.getElementById("saveBtn");
+                const resetBtn = document.getElementById("resetBtn");
+                const logLine = document.getElementById("logLine");
+                const statusPill = document.getElementById("statusPill");
+                const modeNote = document.getElementById("modeNote");
+                const hiddenFileInput =
+                    document.getElementById("hiddenFileInput");
+
+                for (const [key, label] of MACOS_VERSIONS) {
+                    const opt = document.createElement("option");
+                    opt.value = key;
+                    opt.textContent = label;
+                    versionSelect.appendChild(opt);
+                }
+
+                modeNote.innerHTML = helperToken
+                    ? "<strong>Helper mode.</strong> The macguest program on this computer opens and saves the .vmx file directly, and can save a <code>.bak</code> copy next to it."
+                    : apiSupported
+                    ? "<strong>In-place mode.</strong> This browser can read and write the .vmx file directly, and can save a <code>.bak</code> copy alongside it before saving."
+                    : "<strong>Download mode.</strong> This browser can't write files in place. Saving will download an updated .vmx (and optionally a .bak of the original) — move them into place manually. For in-place editing, use Chrome, Edge, or Brave.";
+
+                function setStatus(kind, text) {
+                    statusPill.className = "status-pill " + kind;
+                    statusPill.textContent = text;
+                }
+
+                function log(kind, text) {
+                    logLine.className = "log" + (kind ? " " + kind : "");
+                    logLine.textContent = text || "";
+                }
+
+                // ---------------------------------------------------------------
+                // VMX text helpers
+                // ---------------------------------------------------------------
+                function detectLineEnding(text) {
+                    return text.includes("\r\n") ? "\r\n" : "\n";
+                }
+
+                // Text from the file or typed by the user must never be parsed as HTML.
+                function escapeHtml(s) {
+                    return String(s).replace(
+                        /[&<>"]/g,
+                        (c) =>
+                            ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
+                    );
+                }
+
+                function escapeRegex(s) {
+                    return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                }
+
+                function getVmxKey(text, key) {
+                    // VMX keys are case-insensitive
+                    const re = new RegExp(
+                        "^" + escapeRegex(key) + '\\s*=\\s*"([^"]*)"',
+                        "mi",
+                    );
+                    const m = text.match(re);
+                    return m ? m[1] : null;
+                }
+
+                function setVmxKey(text, key, value, lineEnding) {
+                    // Every line for this key (a hand-edited .vmx can contain a key
+                    // twice). Setting keeps the first line and removes the others so
+                    // the result is unambiguous; null removes them all.
+                    const all = new RegExp(
+                        "^" + escapeRegex(key) + "\\s*=.*(?:\\r?\\n)?",
+                        "gmi",
+                    );
+                    if (value === null) {
+                        return text.replace(all, "");
+                    }
+                    const newLine = `${key} = "${value}"`;
+                    let first = true;
+                    const replaced = text.replace(all, (line) => {
+                        if (!first) return "";
+                        first = false;
+                        const eol = line.match(/\r?\n$/);
+                        return newLine + (eol ? eol[0] : "");
+                    });
+                    if (!first) {
+                        return replaced;
+                    }
+                    // Keep guestinfo.oc4vm.nvram.* keys grouped: insert after the last
+                    // line of the same index, else after the last oc4vm.nvram line.
+                    const nv = /^guestinfo\.oc4vm\.nvram\.(\d+)/i.exec(key);
+                    if (!nv && /^guestinfo\.oc4vm\./i.test(key)) {
+                        // other oc4vm keys (the aliases): after the last alias line,
+                        // else before the first oc4vm line, else at the end
+                        const lines = text.split(lineEnding);
+                        let at = -1;
+                        lines.forEach((l, i) => {
+                            if (/^guestinfo\.oc4vm\.(?!nvram\.)/i.test(l)) at = i + 1;
+                        });
+                        if (at === -1) at = lines.findIndex((l) => /^guestinfo\.oc4vm\./i.test(l));
+                        if (at !== -1) {
+                            lines.splice(at, 0, newLine);
+                            return lines.join(lineEnding);
+                        }
+                    }
+                    if (nv) {
+                        const lines = text.split(lineEnding);
+                        const sameIndex = new RegExp(
+                            "^guestinfo\\.oc4vm\\.nvram\\." + nv[1] + "(\\.|\\s*=)",
+                            "i",
+                        );
+                        let at = -1;
+                        lines.forEach((l, i) => {
+                            if (sameIndex.test(l)) at = i;
+                        });
+                        if (at === -1) {
+                            lines.forEach((l, i) => {
+                                if (/^guestinfo\.oc4vm\.nvram\./i.test(l)) at = i;
+                            });
+                        }
+                        if (at !== -1) {
+                            lines.splice(at + 1, 0, newLine);
+                            return lines.join(lineEnding);
+                        }
+                    }
+                    let t = text;
+                    if (t.length && !t.endsWith(lineEnding)) t += lineEnding;
+                    t += newLine + lineEnding;
+                    return t;
+                }
+
+                // Keys that appear more than once (case-insensitive), e.g. after hand edits.
+                function findDuplicateKeys(text) {
+                    const seen = new Map();
+                    for (const line of text.split(/\r?\n/)) {
+                        const m = /^\s*([^#=\s][^=]*?)\s*=/.exec(line);
+                        if (!m) continue;
+                        const k = m[1].toLowerCase();
+                        seen.set(k, (seen.get(k) || 0) + 1);
+                    }
+                    return [...seen].filter(([, n]) => n > 1).map(([k]) => k);
+                }
+
+                function isDirty() {
+                    return Object.keys(pendingChanges).length > 0;
+                }
+
+                // Ask before throwing away staged changes.
+                function confirmDiscard(action) {
+                    return (
+                        !isDirty() ||
+                        window.confirm(`You have unsaved changes. ${action} anyway and discard them?`)
+                    );
+                }
+
+                function fileLoaded() {
+                    return originalText !== null;
+                }
+
+                // ---------------------------------------------------------------
+                // Rendering
+                // ---------------------------------------------------------------
+                function renderCurrent() {
+                    const currentOS = fileLoaded()
+                        ? getVmxKey(originalText, "guestOS")
+                        : null;
+                    if (!fileLoaded()) {
+                        currentLine.className = "current-line";
+                        currentLine.textContent = "not available";
+                        return;
+                    }
+                    if (currentOS === null) {
+                        currentLine.className = "current-line warn";
+                        currentLine.textContent =
+                            "guestOS setting not found in VMX file";
+                        return;
+                    }
+                    const label = VERSION_MAP[currentOS];
+                    if (label) {
+                        currentLine.className = "current-line";
+                        currentLine.innerHTML = `<span class="val">${escapeHtml(label)}</span> (${escapeHtml(currentOS)})`;
+                    } else {
+                        currentLine.className = "current-line warn";
+                        currentLine.innerHTML = `<span class="val">${escapeHtml(currentOS)}</span> — not a recognized macOS guestOS`;
+                    }
+                }
+
+                function renderDiff() {
+                    const keys = Object.keys(pendingChanges);
+                    // the panel (diff, save buttons, status line) is always visible
+                    if (keys.length === 0) {
+                        backupField.style.display = "none";
+                        diffBox.innerHTML = fileLoaded()
+                            ? '<div class="diff-empty">No changes staged.</div>'
+                            : '<div class="diff-empty">No file open.</div>';
+                        return;
+                    }
+                    backupField.style.display = "block";
+
+                    // stable order: guestOS first, then spoof keys in script order, then anything else
+                    const order = ["guestOS", ...SPOOF_KEYS, CLOAK_KEY];
+                    const ordered = keys.slice().sort((a, b) => {
+                        const ia = order.indexOf(a),
+                            ib = order.indexOf(b);
+                        return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+                    });
+
+                    let html = "";
+                    for (const key of ordered) {
+                        const oldVal = getVmxKey(originalText, key);
+                        if (oldVal !== null) {
+                            html += `<div class="diff-line rm">- ${escapeHtml(key)} = "${escapeHtml(oldVal)}"</div>`;
+                        }
+                        if (pendingChanges[key] !== null) {
+                            html += `<div class="diff-line add">+ ${escapeHtml(key)} = "${escapeHtml(pendingChanges[key])}"</div>`;
+                        }
+                    }
+                    diffBox.innerHTML = html;
+                }
+
+                function refreshButtons() {
+                    const dirty = Object.keys(pendingChanges).length > 0;
+                    saveBtn.disabled = !(fileLoaded() && dirty);
+                    resetBtn.disabled = !dirty;
+                    closeBtn.disabled = !fileLoaded();
+                    setStatus(
+                        dirty ? "dirty" : "ready",
+                        dirty
+                            ? "unsaved changes"
+                            : fileLoaded()
+                              ? "ready"
+                              : "idle",
+                    );
+                    renderDiff();
+                }
+
+                function loadIntoUI(name, text) {
+                    originalText = text;
+                    fileName = name;
+                    pendingChanges = {};
+
+                    pathBox.textContent = name;
+                    pathBox.className = "path-box set";
+
+                    versionSelect.disabled = false;
+                    const currentOS = getVmxKey(text, "guestOS");
+                    versionSelect.value =
+                        currentOS && VERSION_MAP[currentOS] ? currentOS : "";
+
+                    nvLoadFromText(text);
+                    renderIdentityCurrent();
+                    renderSaveWarning();
+                    renderCurrent();
+                    refreshButtons();
+                    log("", "");
+
+                    const dups = findDuplicateKeys(text);
+                    if (dups.length) {
+                        log(
+                            "error",
+                            `Note: ${dups.length} key${dups.length === 1 ? " appears" : "s appear"} more than once in this file (${dups.slice(0, 3).join(", ")}${dups.length > 3 ? ", …" : ""}). Saving a change to one of them keeps only the first line.`,
+                        );
+                    }
+                }
+
+                // Shows the identity values already in the file, so you can see
+                // whether the VM has one before generating a new one.
+                function renderIdentityCurrent() {
+                    if (!fileLoaded()) {
+                        identityCurrent.className = "current-line";
+                        identityCurrent.textContent = "not available";
+                        return;
+                    }
+                    const get = (k) => getVmxKey(originalText, k);
+                    const serial = get("serialNumber");
+                    const mlb = get("efi.nvram.var.MLB");
+                    const rom = get("efi.nvram.var.ROM");
+                    const model = get("hw.model");
+                    if (!serial && !mlb && !rom && !model) {
+                        identityCurrent.className = "current-line";
+                        identityCurrent.textContent = "none set";
+                        return;
+                    }
+                    const v = (x) =>
+                        x ? `<span class="val">${escapeHtml(x)}</span>` : "—";
+                    identityCurrent.className = "current-line";
+                    identityCurrent.innerHTML =
+                        `model ${v(model)} · board-id ${v(get("board-id"))}<br>` +
+                        `serial ${v(serial)} · MLB ${v(mlb)} · ROM ${v(rom)}`;
+                }
+
+                // VMware rewrites the .vmx while a VM is running or suspended.
+                // A suspended VM has checkpoint.vmState pointing at its .vmss file.
+                function renderSaveWarning() {
+                    const state = fileLoaded() ? getVmxKey(originalText, "checkpoint.vmState") : null;
+                    if (state) {
+                        saveWarn.className = "save-warn warn";
+                        saveWarn.textContent =
+                            `This VM looks suspended (checkpoint.vmState = "${state}"). ` +
+                            "Power it off completely before saving, or VMware may overwrite these changes.";
+                    } else {
+                        saveWarn.className = "save-warn";
+                        saveWarn.textContent =
+                            "Power the VM off (not suspended) before saving — VMware rewrites the .vmx while the VM is running.";
+                    }
+                }
+
+                // ---------------------------------------------------------------
+                // Opening files (button, fallback input, drag-and-drop)
+                // ---------------------------------------------------------------
+                // ---------------------------------------------------------------
+                // Helper mode: the macguest program does the file I/O
+                // ---------------------------------------------------------------
+                async function helperCall(name, body) {
+                    const res = await fetch("/api/" + name, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json", "X-OC4VM-Token": helperToken },
+                        body: JSON.stringify(body || {}),
+                    });
+                    let data;
+                    try {
+                        data = await res.json();
+                    } catch (e) {
+                        data = { error: "unexpected response (HTTP " + res.status + ")" };
+                    }
+                    if (!res.ok || data.error) throw new Error(data.error || "HTTP " + res.status);
+                    return data;
+                }
+
+                function helperLoaded(data) {
+                    fileHandle = null;
+                    helperPath = data.path;
+                    loadIntoUI(data.name, data.text);
+                    pathBox.textContent = data.path;
+                    pathBox.title = data.path;
+                    if (data.warning) {
+                        const earlier = logLine.textContent;
+                        log("error", data.warning + (earlier ? " " + earlier : ""));
+                    }
+                }
+
+                let helperLost = false;
+                function helperPing() {
+                    helperCall("ping").then(
+                        () => {
+                            if (helperLost) log("", "Reconnected to macguest.");
+                            helperLost = false;
+                        },
+                        () => {
+                            if (!helperLost) log("error", "macguest has stopped, so files can't be opened or saved. Start it again and reload this page.");
+                            helperLost = true;
+                        },
+                    );
+                }
+
+                async function openFile() {
+                    if (!confirmDiscard("Open another file")) return;
+                    if (helperToken) {
+                        try {
+                            const data = await helperCall("pick");
+                            if (!data.cancelled) helperLoaded(data);
+                        } catch (err) {
+                            log("error", "Could not open file: " + err.message);
+                        }
+                    } else if (apiSupported) {
+                        try {
+                            const [handle] = await window.showOpenFilePicker({
+                                types: [
+                                    {
+                                        description: "VMX files",
+                                        accept: { "text/plain": [".vmx"] },
+                                    },
+                                ],
+                                excludeAcceptAllOption: false,
+                            });
+                            fileHandle = handle;
+                            const file = await handle.getFile();
+                            const text = await file.text();
+                            loadIntoUI(file.name, text);
+                        } catch (err) {
+                            if (err.name !== "AbortError") {
+                                log(
+                                    "error",
+                                    "Could not open file: " + err.message,
+                                );
+                            }
+                        }
+                    } else {
+                        hiddenFileInput.click();
+                    }
+                }
+
+                hiddenFileInput.addEventListener("change", async (e) => {
+                    const file = e.target.files[0];
+                    if (!file) return;
+                    fileHandle = null;
+                    helperPath = null;
+                    const text = await file.text();
+                    loadIntoUI(file.name, text);
+                    hiddenFileInput.value = "";
+                });
+
+                openBtn.addEventListener("click", openFile);
+
+                versionSelect.addEventListener("change", () => {
+                    const selected = versionSelect.value || null;
+                    const currentOS = fileLoaded()
+                        ? getVmxKey(originalText, "guestOS")
+                        : null;
+                    if (selected && selected !== currentOS) {
+                        pendingChanges["guestOS"] = selected;
+                    } else {
+                        delete pendingChanges["guestOS"];
+                    }
+                    refreshButtons();
+                });
+
+                // ---------------------------------------------------------------
+                // Identity card
+                // ---------------------------------------------------------------
+                function randomRom() {
+                    const bytes = new Uint8Array(6);
+                    crypto.getRandomValues(bytes);
+                    return Array.from(bytes)
+                        .map(
+                            (b) =>
+                                "%" +
+                                b.toString(16).toUpperCase().padStart(2, "0"),
+                        )
+                        .join("");
+                }
+
+                serialBtn.addEventListener("click", () => {
+                    const { serial, mlb, mfg } = generateIdentityPair(
+                        null,
+                        null,
+                    );
+                    serialInput.value = serial;
+                    mlbInput.value = mlb;
+                    yearInput.value = String(mfg.year);
+                    weekInput.value = String(mfg.week);
+                    renderMlbCheck();
+                    romInput.value = randomRom();
+                    if (fileLoaded()) {
+                        stageIdentity();
+                    } else {
+                        log("", "Open a .vmx file to stage these values.");
+                    }
+                });
+
+                function renderMlbCheck() {
+                    const info = mlbChecksumInfo(mlbInput.value);
+                    mlbCheck.style.color = "var(--text-faint)";
+                    switch (info.state) {
+                        case "empty":
+                            mlbCheck.textContent = "";
+                            break;
+                        case "ok":
+                            mlbCheck.style.color = "var(--green)";
+                            mlbCheck.textContent = "✓ " + info.message;
+                            break;
+                        case "bad":
+                            mlbCheck.style.color = "var(--red)";
+                            mlbCheck.textContent = "✗ " + info.message;
+                            break;
+                        case "warn":
+                            mlbCheck.style.color = "var(--accent)";
+                            mlbCheck.textContent = "⚠ " + info.message;
+                            break;
+                    }
+                }
+                mlbInput.addEventListener("input", renderMlbCheck);
+
+                function stageIdentity() {
+                    if (!fileLoaded()) return;
+
+                    const serial = serialInput.value.trim();
+                    const mlb = mlbInput.value.trim();
+                    let rom = romInput.value.trim();
+
+                    if (!serial || !mlb) {
+                        log(
+                            "error",
+                            "Serial number and MLB are required to stage identity values.",
+                        );
+                        return;
+                    }
+                    const mlbInfo = mlbChecksumInfo(mlb);
+                    if (mlbInfo.state !== "ok") {
+                        log(
+                            "error",
+                            "MLB doesn't pass its checksum — fix or regenerate it before staging.",
+                        );
+                        return;
+                    }
+                    if (!rom) {
+                        rom = randomRom();
+                        romInput.value = rom;
+                    }
+
+                    const values = {
+                        ...SPOOF_STATIC,
+                        serialNumber: serial,
+                        "efi.nvram.var.MLB": mlb,
+                        "efi.nvram.var.ROM": rom,
+                    };
+
+                    let staged = 0;
+                    for (const key of SPOOF_KEYS) {
+                        const newVal = values[key];
+                        const currentVal = getVmxKey(originalText, key);
+                        if (newVal !== currentVal) {
+                            pendingChanges[key] = newVal;
+                            staged++;
+                        }
+                    }
+
+                    if (staged === 0) {
+                        log(
+                            "",
+                            "Identity values already match the file — nothing to stage.",
+                        );
+                    } else {
+                        log(
+                            "",
+                            `Staged ${staged} identity setting${staged === 1 ? "" : "s"}. Review the diff below, then save.`,
+                        );
+                    }
+                    refreshButtons();
+                }
+
+                // "Discard changes": drop everything staged, keep the file open.
+                resetBtn.addEventListener("click", () => {
+                    pendingChanges = {};
+                    const currentOS = getVmxKey(originalText, "guestOS");
+                    versionSelect.value = currentOS && VERSION_MAP[currentOS] ? currentOS : "";
+                    serialInput.value = "";
+                    mlbInput.value = "";
+                    romInput.value = "";
+                    renderMlbCheck();
+                    nvLoadFromText(originalText);
+                    refreshButtons();
+                    log("", "Changes discarded.");
+                });
+
+                // "Close": forget the file entirely.
+                closeBtn.addEventListener("click", () => {
+                    if (!confirmDiscard("Close the file")) return;
+                    fileHandle = null;
+                    helperPath = null;
+                    pathBox.title = "";
+                    originalText = null;
+                    fileName = "";
+                    pendingChanges = {};
+
+                    pathBox.textContent = "no file selected";
+                    pathBox.className = "path-box empty";
+                    versionSelect.value = "";
+                    versionSelect.disabled = true;
+
+                    serialInput.value = "";
+                    mlbInput.value = "";
+                    romInput.value = "";
+                    renderMlbCheck();
+
+                    backupField.style.display = "none";
+                    log("", "");
+                    nvLoadFromText(null);
+                    renderIdentityCurrent();
+                    renderSaveWarning();
+                    renderCurrent();
+                    refreshButtons();
+                    setStatus("ready", "idle");
+                });
+
+                // ---------------------------------------------------------------
+                // Saving
+                // ---------------------------------------------------------------
+                function downloadTextFile(name, text) {
+                    const blob = new Blob([text], { type: "text/plain" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = name;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(url);
+                }
+
+                async function saveFile() {
+                    const keys = Object.keys(pendingChanges);
+                    if (keys.length === 0) return;
+
+                    const lineEnding = detectLineEnding(originalText);
+                    let newText = originalText;
+                    for (const key of keys) {
+                        newText = setVmxKey(
+                            newText,
+                            key,
+                            pendingChanges[key],
+                            lineEnding,
+                        );
+                    }
+                    if (lineEnding === "\r\n") {
+                        newText = newText.replace(/\r?\n/g, "\r\n");
+                    }
+
+                    const count = keys.length;
+                    const summary = `${count} setting${count === 1 ? "" : "s"} updated`;
+
+                    if (helperPath) {
+                        try {
+                            const res = await helperCall("save", { path: helperPath, text: newText, backup: backupCheck.checked });
+                            originalText = newText;
+                            pendingChanges = {};
+                            nvLoadFromText(originalText);
+                            renderIdentityCurrent();
+                            renderCurrent();
+                            refreshButtons();
+                            setStatus("saved", "saved");
+                            log("success", summary + "." + (res.backup ? " Backup: " + res.backup : ""));
+                        } catch (err) {
+                            log("error", "Failed to save file: " + err.message);
+                        }
+                    } else if (fileHandle) {
+                        try {
+                            if (backupCheck.checked) {
+                                try {
+                                    const backupHandle =
+                                        await window.showSaveFilePicker({
+                                            startIn: fileHandle, // same folder as the .vmx
+                                            suggestedName: fileName + ".bak",
+                                            types: [
+                                                {
+                                                    description: "Backup file",
+                                                    accept: {
+                                                        "text/plain": [".bak"],
+                                                    },
+                                                },
+                                            ],
+                                        });
+                                    const w =
+                                        await backupHandle.createWritable();
+                                    await w.write(originalText);
+                                    await w.close();
+                                } catch (err) {
+                                    if (err.name === "AbortError") {
+                                        log(
+                                            "error",
+                                            "Save cancelled (backup dialog dismissed).",
+                                        );
+                                    } else {
+                                        log(
+                                            "error",
+                                            "Backup failed, save aborted: " +
+                                                err.message,
+                                        );
+                                    }
+                                    return;
+                                }
+                            }
+
+                            const writable = await fileHandle.createWritable();
+                            await writable.write(newText);
+                            await writable.close();
+
+                            originalText = newText;
+                            pendingChanges = {};
+                            nvLoadFromText(originalText);
+                            renderIdentityCurrent();
+                            renderCurrent();
+                            refreshButtons();
+                            setStatus("saved", "saved");
+                            log("success", summary + ".");
+                        } catch (err) {
+                            log("error", "Failed to save file: " + err.message);
+                        }
+                    } else {
+                        if (backupCheck.checked) {
+                            downloadTextFile(fileName + ".bak", originalText);
+                        }
+                        downloadTextFile(fileName, newText);
+
+                        originalText = newText;
+                        pendingChanges = {};
+                        nvLoadFromText(originalText);
+                        renderIdentityCurrent();
+                        renderCurrent();
+                        refreshButtons();
+                        setStatus("saved", "downloaded");
+                        log(
+                            "success",
+                            `Downloaded updated ${fileName}${backupCheck.checked ? " and a .bak backup" : ""} (${summary}). Move it into place to apply.`,
+                        );
+                    }
+                }
+
+                // ================================================================
+                // NVRAM boot variables -> guestinfo.oc4vm.nvram.<N> (VmwareNvram.efi)
+                //
+                //   guestinfo.oc4vm.nvram.<N>        = "<GUID>:<Name>"
+                //   guestinfo.oc4vm.nvram.<N>.type   = "<type>"   (default "string")
+                //   guestinfo.oc4vm.nvram.<N>.value  = "<encoded value>"
+                //   guestinfo.oc4vm.nvram.<N>.attr   = "nv" | "volatile" | <int>
+                //
+                // or, on one line (sub-keys then ignored):
+                //   guestinfo.oc4vm.nvram.<N>        = "<GUID>:<Name>=<type>[,<attr>]:<data>"
+                //
+                // Gaps in <N> are allowed (the driver stops after 16 missing in a
+                // row), so entries are removed in place and new ones go in the
+                // first free index; nothing is renumbered.
+                // ================================================================
+                const NV_PREFIX = "guestinfo.oc4vm.nvram.";
+                const NV_MAX_GAP = 16; // same as the driver's VMWNV_MAX_GAP
+                const NV_MAX_ENTRIES = 1024;
+                const NV_FIELDS = [
+                    ["", "id"],
+                    [".type", "type"],
+                    [".value", "value"],
+                    [".attr", "attr"],
+                ];
+                const APPLE_GUID = "7C436110-AB2A-4BBB-A880-FE41995C9F82";
+                const BOOT_ARGS_ID = APPLE_GUID + ":boot-args";
+                const CSR_ID = APPLE_GUID + ":csr-active-config";
+
+                // Shorthand the driver understands: same as an indexed boot-args
+                // entry with type "string", and it takes precedence over one.
+                const BOOT_ARGS_ALIAS = "guestinfo.oc4vm.boot-args";
+                // Same idea for SIP: the value is the number as csrutil shows it,
+                // written with 0x (e.g. "0x6f"); the driver stores it as 4
+                // little-endian bytes (same as an indexed entry with type "uint32").
+                const CSR_ALIAS = "guestinfo.oc4vm.csr-active-config";
+                // VmwareNvram adds/removes "novmm" in RestrictEvents' revpatch from this key
+                const CLOAK_KEY = "guestinfo.oc4vm.cloak";
+
+                // Strict parse, same rule as the driver: "0x" + 1-8 hex digits.
+                function csrParseAlias(text) {
+                    const m = /^\s*0x([0-9a-f]{1,8})\s*$/i.exec(text);
+                    return m ? parseInt(m[1], 16) >>> 0 : null;
+                }
+
+                // If text looks like 4 little-endian bytes (hex or base64, as in
+                // config.plist), the number they encode; used for a suggestion.
+                function csrGuessBytes(text) {
+                    for (const type of ["hex", "base64"]) {
+                        const b = nvValueBytes({ type, value: text });
+                        if (b && b.length === 4) return (b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)) >>> 0;
+                    }
+                    return null;
+                }
+
+                // boot-args presets; the quick toggles are the Debug extras over Release
+                const BOOT_ARGS_RELEASE = "keepsyms=1 -no_compat_check -no_panic_dialog";
+                const BOOT_ARGS_DEBUG = BOOT_ARGS_RELEASE + " -v serial=1 debug=2 -topo -cpuid hcalls=1 -liludbgall";
+                const BOOT_ARGS_PRESETS = [
+                    ["release", "Release: " + BOOT_ARGS_RELEASE, BOOT_ARGS_RELEASE],
+                    ["debug", "Debug: Release + -v serial=1 debug=2 -topo ...", BOOT_ARGS_DEBUG],
+                ];
+                const BOOT_ARG_CHIPS = BOOT_ARGS_DEBUG.split(" ").filter((t) => !BOOT_ARGS_RELEASE.split(" ").includes(t));
+
+                // csr-active-config bits, per XNU bsd/sys/csr.h (same as sipflags.sh)
+                const CSR_FLAGS = [
+                    ["kext", 0x001, "untrusted kexts"],
+                    ["fs", 0x002, "unrestricted filesystem"],
+                    ["debug", 0x004, "task_for_pid / debugging"],
+                    ["kdebug", 0x008, "kernel debugger"],
+                    ["internal", 0x010, "Apple Internal"],
+                    ["dtrace", 0x020, "unrestricted DTrace"],
+                    ["nvram", 0x040, "unrestricted NVRAM"],
+                    ["devconfig", 0x080, "device configuration"],
+                    ["basesystem", 0x100, "any recovery OS"],
+                    ["unapproved-kexts", 0x200, "unapproved kexts"],
+                    ["exec-policy", 0x400, "executable policy override"],
+                    ["unauth-root", 0x800, "unauthenticated root"],
+                    ["research-guests", 0x1000, "research guests"],
+                ];
+                const CSR_VALID = 0x1fff;
+                const CSR_PRESETS = [
+                    [0x10, "csrutil enable (0x10)"],
+                    [0x810, "csrutil enable + authenticated-root disable (0x810)"],
+                    [0x7f, "csrutil disable (0x7f)"],
+                    [0x87f, "csrutil disable + authenticated-root disable (0x87f)"],
+                ];
+
+                let nvEntries = []; // entries parsed from the loaded file
+                const CSR_DEFAULT = 0x10; // csrutil enable
+                let csrValue = CSR_DEFAULT;
+
+                // A variable is only re-staged once its controls have been used,
+                // so just opening a file never changes it (e.g. re-encoding a
+                // base64 csr-active-config as hex, or moving an old indexed
+                // boot-args entry to the alias).
+                let bootArgsTouched = false;
+                let csrTouched = false;
+
+                function vmxDecode(s) {
+                    return s === null
+                        ? null
+                        : s.replace(/\|([0-9A-Fa-f]{2})/g, (m, h) =>
+                              String.fromCharCode(parseInt(h, 16)),
+                          );
+                }
+
+                function vmxEncode(s) {
+                    // '"' and '|' cannot appear raw in a .vmx value; neither can control chars
+                    return s.replace(
+                        /["|\x00-\x1f]/g,
+                        (c) =>
+                            "|" +
+                            c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"),
+                    );
+                }
+
+                // One-line form, same rule as the driver: the GUID is 36 chars, the
+                // name runs to the first '=', the type spec to the next ':', and the
+                // rest is data. Returns null if base isn't a one-line entry.
+                function nvSplitCompact(base) {
+                    const t = base.replace(/^\s+/, "");
+                    if (t.length < 38 || t[36] !== ":" || t.indexOf("=", 37) === -1) return null;
+                    const eq = t.indexOf("=", 37);
+                    const rest = t.slice(eq + 1);
+                    const colon = rest.indexOf(":");
+                    const spec = colon === -1 ? rest : rest.slice(0, colon);
+                    const comma = spec.indexOf(",");
+                    const type = (comma === -1 ? spec : spec.slice(0, comma)).trim();
+                    return {
+                        id: t.slice(0, eq).trim(),
+                        type: type === "" ? null : type,
+                        attr: comma === -1 ? null : spec.slice(comma + 1).trim(),
+                        value: colon === -1 ? null : rest.slice(colon + 1),
+                        compact: true,
+                    };
+                }
+
+                // Every entry the driver would see, with its real index.
+                function nvReadEntries(text) {
+                    const list = [];
+                    if (text === null) return list;
+                    let missing = 0;
+                    for (let i = 0; i < NV_MAX_ENTRIES && missing < NV_MAX_GAP; i++) {
+                        const raw = getVmxKey(text, NV_PREFIX + i);
+                        if (raw === null) {
+                            missing++;
+                            continue;
+                        }
+                        missing = 0;
+                        const base = vmxDecode(raw);
+                        const compact = nvSplitCompact(base);
+                        if (compact) {
+                            list.push({ index: i, ...compact });
+                            continue;
+                        }
+                        const entry = { index: i, compact: false };
+                        for (const [suffix, field] of NV_FIELDS) {
+                            entry[field] = vmxDecode(getVmxKey(text, NV_PREFIX + i + suffix));
+                        }
+                        list.push(entry);
+                    }
+                    return list;
+                }
+
+                // GUID compares case-insensitively, the variable name case-sensitively
+                function nvSameId(a, b) {
+                    if (!a || !b || a.length < 38 || a[36] !== ":" || b[36] !== ":") return false;
+                    return (
+                        a.slice(0, 36).toUpperCase() === b.slice(0, 36).toUpperCase() &&
+                        a.slice(37) === b.slice(37)
+                    );
+                }
+
+                function nvFind(list, id) {
+                    return list.findIndex((e) => nvSameId(e.id, id));
+                }
+
+                function nvTypeOf(entry) {
+                    return (entry.type || "string").trim().toLowerCase();
+                }
+
+                // Decode an existing value to bytes (subset of the driver's types).
+                // Returns an array of byte values, or null if the type isn't handled here.
+                function nvValueBytes(entry) {
+                    const type = nvTypeOf(entry);
+                    const v = entry.value === null ? "" : entry.value;
+                    const num = (str) => {
+                        const t = str.trim();
+                        if (!/^-?(0x[0-9a-f]+|[0-9]+)$/i.test(t)) return null;
+                        return t.startsWith("-") ? -Number(t.slice(1)) : Number(t);
+                    };
+                    const le = (n, width) => {
+                        if (n === null) return null;
+                        let x = BigInt.asUintN(width * 8, BigInt(n));
+                        const out = [];
+                        for (let i = 0; i < width; i++) {
+                            out.push(Number(x & 0xffn));
+                            x >>= 8n;
+                        }
+                        return out;
+                    };
+                    switch (type) {
+                        case "string":
+                            return [...v].map((c) => c.charCodeAt(0)).concat([0]);
+                        case "ascii":
+                            return [...v].map((c) => c.charCodeAt(0));
+                        case "percent": {
+                            const out = [];
+                            for (let i = 0; i < v.length; i++) {
+                                if (v[i] === "%" && /^[0-9a-f]{2}$/i.test(v.substr(i + 1, 2))) {
+                                    out.push(parseInt(v.substr(i + 1, 2), 16));
+                                    i += 2;
+                                } else out.push(v.charCodeAt(i));
+                            }
+                            return out;
+                        }
+                        case "hex":
+                        case "data": {
+                            const h = v.trim().replace(/^0x/i, "").replace(/[\s<>]/g, "");
+                            if (!/^([0-9a-f]{2})*$/i.test(h)) return null;
+                            return (h.match(/../g) || []).map((b) => parseInt(b, 16));
+                        }
+                        case "base64":
+                            try {
+                                return [...atob(v.replace(/\s/g, ""))].map((c) => c.charCodeAt(0));
+                            } catch (e) {
+                                return null;
+                            }
+                        case "integer":
+                        case "uint32":
+                            return le(num(v), 4);
+                        case "uint8":
+                            return le(num(v), 1);
+                        case "uint16":
+                            return le(num(v), 2);
+                        case "uint64":
+                            return le(num(v), 8);
+                        default:
+                            return null;
+                    }
+                }
+
+                // ---------------- boot-args ----------------
+
+                function bootArgsTokens() {
+                    return bootArgsInput.value.trim().split(/\s+/).filter(Boolean);
+                }
+
+                function renderBootArgs() {
+                    const setMode = bootArgsMode.value === "set" && fileLoaded();
+                    bootArgsInput.disabled = !setMode;
+                    const tokens = bootArgsTokens();
+                    for (const btn of bootArgsChips.children) {
+                        btn.disabled = !setMode;
+                        btn.classList.toggle("active", tokens.includes(btn.dataset.token));
+                    }
+                    // show a preset when the tokens match it (any order), otherwise Custom
+                    const key = [...tokens].sort().join(" ");
+                    const preset = BOOT_ARGS_PRESETS.find((x) => x[2].split(" ").sort().join(" ") === key);
+                    bootArgsPreset.disabled = !setMode;
+                    bootArgsPreset.value = preset ? preset[0] : "custom";
+                    nvStage();
+                }
+
+                function buildBootArgsChips() {
+                    for (const [value, label] of BOOT_ARGS_PRESETS) bootArgsPreset.add(new Option(label, value));
+                    bootArgsPreset.add(new Option("Custom (edit below)", "custom"));
+                    bootArgsPreset.addEventListener("change", () => {
+                        const preset = BOOT_ARGS_PRESETS.find((x) => x[0] === bootArgsPreset.value);
+                        if (preset) {
+                            bootArgsInput.value = preset[2];
+                            bootArgsTouched = true;
+                        }
+                        renderBootArgs();
+                    });
+                    for (const token of BOOT_ARG_CHIPS) {
+                        const btn = document.createElement("button");
+                        btn.type = "button";
+                        btn.textContent = token;
+                        btn.dataset.token = token;
+                        btn.disabled = true;
+                        btn.addEventListener("click", () => {
+                            let tokens = bootArgsTokens();
+                            const key = token.split("=")[0];
+                            if (tokens.includes(token)) {
+                                tokens = tokens.filter((t) => t !== token);
+                            } else {
+                                // replace another value of the same key, e.g. debug=0x144 -> debug=0x100
+                                tokens = tokens.filter((t) => t.split("=")[0] !== key || !token.includes("="));
+                                tokens.push(token);
+                            }
+                            bootArgsInput.value = tokens.join(" ");
+                            bootArgsTouched = true;
+                            renderBootArgs();
+                        });
+                        bootArgsChips.appendChild(btn);
+                    }
+                }
+
+                // ---------------- csr-active-config ----------------
+
+                function csrClassify(v) {
+                    // same masking/thresholds as `csrutil status` (sipflags.sh classify)
+                    switch (v & ~0xe00) {
+                        case 0:
+                            return "enabled";
+                        case 16:
+                            return "enabled (Apple Internal)";
+                        case 111:
+                            return "disabled";
+                        case 127:
+                            return "disabled (Apple Internal)";
+                        default:
+                            return "custom configuration";
+                    }
+                }
+
+                // base64 of the 4 little-endian bytes, as in config.plist <data>
+                function csrBase64(v) {
+                    return btoa(String.fromCharCode(v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff));
+                }
+
+                function csrBytesHex(v) {
+                    return [0, 8, 16, 24]
+                        .map((s) => ((v >>> s) & 0xff).toString(16).padStart(2, "0"))
+                        .join("");
+                }
+
+                function renderCsr(fromInput) {
+                    const setMode = csrMode.value === "set" && fileLoaded();
+                    csrPreset.disabled = !setMode;
+                    csrValueInput.disabled = !setMode;
+
+                    for (const row of csrFlags.children) {
+                        const cb = row.querySelector("input");
+                        cb.disabled = !setMode;
+                        cb.checked = (csrValue & Number(cb.dataset.bit)) !== 0;
+                        row.classList.toggle("disabled", !setMode);
+                    }
+
+                    const preset = CSR_PRESETS.find(([v]) => v === csrValue);
+                    csrPreset.value = preset ? String(preset[0]) : "custom";
+                    if (!fromInput) {
+                        csrValueInput.value = "0x" + csrValue.toString(16);
+                    }
+
+                    nvStage();
+
+                    // hint: out-of-range bits (only meaningful when setting), else
+                    // whatever was noted when the file was loaded
+                    if (csrMode.value === "set" && csrValue & ~CSR_VALID) {
+                        csrHint.className = "hint warn";
+                        csrHint.textContent = "Bits outside CSR_VALID_FLAGS (0x1fff) are set.";
+                    } else if (csrHint.dataset.load) {
+                        csrHint.className = csrHint.dataset.loadWarn ? "hint warn" : "hint";
+                        csrHint.textContent = csrHint.dataset.load;
+                    } else {
+                        csrHint.className = "hint";
+                        csrHint.textContent = "";
+                    }
+
+                    if (csrMode.value !== "set") {
+                        csrSummary.style.display = "none";
+                        return;
+                    }
+                    csrSummary.style.display = "";
+                    const relaxed = CSR_FLAGS.filter(([, bit]) => csrValue & bit).map(([n]) => n);
+                    const hexle = csrBytesHex(csrValue);
+                    csrSummary.innerHTML =
+                        `<span class="val">0x${csrValue.toString(16).toUpperCase().padStart(8, "0")}</span>` +
+                        ` · bytes <span class="val">${hexle}</span>` +
+                        ` · base64 <span class="val">${csrBase64(csrValue)}</span>` +
+                        ` · csrutil status: <span class="val">${csrClassify(csrValue)}</span><br>` +
+                        `relaxed: ${relaxed.length ? relaxed.join(" ") : "none"}` +
+                        `<br>vmx: ${CSR_ALIAS} = "0x${csrValue.toString(16)}"`;
+                }
+
+                function buildCsrControls() {
+                    for (const [value, label] of CSR_PRESETS) {
+                        csrPreset.add(new Option(label, String(value)));
+                    }
+                    csrPreset.add(new Option("Custom (from flags below)", "custom"));
+                    csrPreset.addEventListener("change", () => {
+                        if (csrPreset.value !== "custom") {
+                            csrValue = Number(csrPreset.value);
+                        }
+                        csrTouched = true;
+                        renderCsr(false);
+                    });
+
+                    for (const [name, bit, desc] of CSR_FLAGS) {
+                        const row = document.createElement("div");
+                        row.className = "checkbox-row disabled";
+                        const id = "csrFlag_" + name;
+                        row.innerHTML =
+                            `<input type="checkbox" id="${id}" data-bit="${bit}" disabled />` +
+                            `<label for="${id}" title="${desc}">${name}</label>` +
+                            `<span class="bit">0x${bit.toString(16)}</span>`;
+                        row.querySelector("input").addEventListener("change", (e) => {
+                            csrValue = e.target.checked ? csrValue | bit : csrValue & ~bit;
+                            csrTouched = true;
+                            renderCsr(false);
+                        });
+                        csrFlags.appendChild(row);
+                    }
+
+                    csrValueInput.addEventListener("input", () => {
+                        const t = csrValueInput.value.trim();
+                        if (/^(0x[0-9a-f]{1,8}|[0-9]{1,10})$/i.test(t) && Number(t) <= 0xffffffff) {
+                            csrValue = Number(t) >>> 0;
+                            csrValueInput.style.borderColor = "";
+                            csrTouched = true;
+                            renderCsr(true);
+                        } else {
+                            csrValueInput.style.borderColor = "var(--red)";
+                        }
+                    });
+                    csrValueInput.addEventListener("blur", () => {
+                        csrValueInput.style.borderColor = "";
+                        renderCsr(false);
+                    });
+                }
+
+                // ---------------- load / stage ----------------
+
+                function nvModeFor(entry) {
+                    if (!entry) return "none";
+                    return nvTypeOf(entry) === "delete" ? "delete" : "set";
+                }
+
+                // ---------------- cloak (identity card) ----------------
+
+                // Same spellings the driver accepts (type bool); null = not a valid value.
+                function cloakParse(v) {
+                    const t = v.trim().toLowerCase();
+                    if (["true", "yes", "on", "1"].includes(t)) return true;
+                    if (["false", "no", "off", "0"].includes(t)) return false;
+                    return null;
+                }
+
+                function cloakLoad(text) {
+                    const v = text === null ? null : getVmxKey(text, CLOAK_KEY);
+                    const parsed = v === null ? null : cloakParse(vmxDecode(v));
+                    cloakCheck.disabled = text === null;
+                    cloakCheck.checked = parsed === true;
+                    if (v !== null && parsed === null) {
+                        cloakHint.className = "hint warn";
+                        cloakHint.textContent = `${CLOAK_KEY} = "${vmxDecode(v)}" is not true/false, so the driver ignores it. Changing the box replaces it.`;
+                    } else {
+                        cloakHint.className = "hint";
+                        cloakHint.textContent = "";
+                    }
+                }
+
+                // Ticked writes "true". Unticked writes "false" only if the file has
+                // the key (revpatch keeps novmm until it's told otherwise); a file
+                // without the key is left without it.
+                function cloakStage() {
+                    if (!fileLoaded()) return;
+                    const have = getVmxKey(originalText, CLOAK_KEY);
+                    const haveParsed = have === null ? null : cloakParse(vmxDecode(have));
+                    let want;
+                    if (cloakCheck.checked) want = haveParsed === true ? have : "true";
+                    else if (have === null) want = null;
+                    else want = haveParsed === false ? have : "false";
+                    if (want !== have) pendingChanges[CLOAK_KEY] = want;
+                    else delete pendingChanges[CLOAK_KEY];
+                    refreshButtons();
+                }
+
+                function nvLoadFromText(text) {
+                    cloakLoad(text);
+                    nvEntries = nvReadEntries(text);
+                    const loaded = text !== null;
+                    bootArgsMode.disabled = !loaded;
+                    csrMode.disabled = !loaded;
+
+                    bootArgsTouched = false;
+                    csrTouched = false;
+
+                    // boot-args: the alias wins over an indexed entry (as in the driver)
+                    const alias = text === null ? null : vmxDecode(getVmxKey(text, BOOT_ARGS_ALIAS));
+                    const ba = nvEntries[nvFind(nvEntries, BOOT_ARGS_ID)];
+                    bootArgsMode.value = alias !== null ? "set" : nvModeFor(ba);
+                    bootArgsInput.value = "";
+                    bootArgsHint.dataset.load = "";
+                    bootArgsHint.dataset.loadWarn = "";
+                    if (alias !== null) {
+                        bootArgsInput.value = alias;
+                        bootArgsHint.dataset.load =
+                            "Loaded from " + BOOT_ARGS_ALIAS + "." +
+                            (ba ? " An indexed boot-args entry is also present (the alias overrides it); editing removes it." : "");
+                    } else if (ba && nvModeFor(ba) === "set") {
+                        const bytes = nvValueBytes(ba);
+                        if (bytes) {
+                            bootArgsInput.value = String.fromCharCode(...bytes.filter((b) => b !== 0));
+                            bootArgsHint.dataset.load = `Loaded from an indexed entry (type "${nvTypeOf(ba)}"); editing moves it to ${BOOT_ARGS_ALIAS}.`;
+                        } else {
+                            bootArgsHint.dataset.loadWarn = "1";
+                            bootArgsHint.dataset.load = `Existing indexed entry uses type "${nvTypeOf(ba)}"; editing replaces it with ${BOOT_ARGS_ALIAS}.`;
+                        }
+                    }
+                    bootArgsHint.className = bootArgsHint.dataset.loadWarn ? "hint warn" : "hint";
+                    bootArgsHint.textContent = bootArgsHint.dataset.load;
+
+                    // csr-active-config: a valid alias wins over an indexed entry
+                    const csr = nvEntries[nvFind(nvEntries, CSR_ID)];
+                    const csrAlias = text === null ? null : vmxDecode(getVmxKey(text, CSR_ALIAS));
+                    const csrAliasNumber = csrAlias === null ? null : csrParseAlias(csrAlias);
+                    const csrAliasValid = csrAliasNumber !== null;
+                    csrMode.value = csrAliasValid ? "set" : nvModeFor(csr);
+                    csrValue = CSR_DEFAULT;
+                    csrHint.dataset.load = "";
+                    csrHint.dataset.loadWarn = "";
+                    csrHint.className = "hint";
+                    csrHint.textContent = "";
+                    let csrAliasNote = "";
+                    if (csrAlias !== null && !csrAliasValid) {
+                        const guess = csrGuessBytes(csrAlias);
+                        csrHint.dataset.loadWarn = "1";
+                        csrAliasNote =
+                            guess !== null
+                                ? ` ${CSR_ALIAS} = "${csrAlias}" looks like little-endian bytes (the value would be 0x${guess.toString(16)}); the driver ignores it. Editing writes the number.`
+                                : ` ${CSR_ALIAS} = "${csrAlias}" is not a 0x number, so the driver ignores it. Editing replaces it.`;
+                    }
+                    if (csrAliasValid) {
+                        csrValue = csrAliasNumber;
+                        csrHint.dataset.load =
+                            "Loaded from " + CSR_ALIAS + "." +
+                            (csr ? " An indexed csr-active-config entry is also present (the alias overrides it); editing removes it." : "");
+                    } else if (csr && nvModeFor(csr) === "set") {
+                        const bytes = nvValueBytes(csr);
+                        if (bytes && bytes.length >= 1) {
+                            csrValue =
+                                ((bytes[0] || 0) |
+                                    ((bytes[1] || 0) << 8) |
+                                    ((bytes[2] || 0) << 16) |
+                                    ((bytes[3] || 0) << 24)) >>>
+                                0;
+                            csrHint.dataset.load = `Loaded from an indexed entry (type "${nvTypeOf(csr)}"); editing moves it to ${CSR_ALIAS}.` + csrAliasNote;
+                        } else {
+                            csrHint.dataset.load = `Existing indexed entry uses type "${nvTypeOf(csr)}" which this page can't decode; editing replaces it.` + csrAliasNote;
+                        }
+                    } else if (csrAliasNote) {
+                        csrHint.dataset.load = csrAliasNote.trim();
+                    }
+
+                    renderBootArgs();
+                    renderCsr(false);
+                }
+
+                // Apply a mode to one variable in a copy of the entry list.
+                // Apply "none" (remove every entry for id) or "delete" (one
+                // one-line delete entry) to list, in place. Indexes whose content
+                // changes are added to touched; nothing is renumbered.
+                function nvApply(list, id, mode, touched) {
+                    let keep = null;
+                    for (let i = list.length - 1; i >= 0; i--) {
+                        if (!nvSameId(list[i].id, id)) continue;
+                        if (mode === "delete" && keep === null) {
+                            keep = i;
+                        } else {
+                            touched.add(list[i].index);
+                            list.splice(i, 1);
+                            if (keep !== null && keep > i) keep--;
+                        }
+                    }
+                    if (mode !== "delete") return;
+                    const entry = { id, type: "delete", value: null, attr: null, compact: true };
+                    if (keep !== null) {
+                        entry.index = list[keep].index;
+                        list[keep] = entry;
+                    } else {
+                        const used = new Set(list.map((e) => e.index));
+                        touched.forEach((ix) => used.delete(ix)); // freed above
+                        let free = 0;
+                        while (used.has(free)) free++;
+                        entry.index = free;
+                        list.push(entry);
+                    }
+                    touched.add(entry.index);
+                }
+
+                // The .vmx keys for one entry (compact entries use only the base key).
+                function nvEntryKeys(entry) {
+                    if (!entry) return { id: null, type: null, value: null, attr: null };
+                    if (entry.compact) {
+                        const spec = (entry.type || "") + (entry.attr !== null ? "," + entry.attr : "");
+                        return {
+                            id: entry.id + "=" + spec + ":" + (entry.value !== null ? entry.value : ""),
+                            type: null,
+                            value: null,
+                            attr: null,
+                        };
+                    }
+                    return { id: entry.id, type: entry.type, value: entry.value, attr: entry.attr };
+                }
+
+                // Recompute the NVRAM part of pendingChanges from the card. Called
+                // on every edit (live staging), so the diff is always current.
+                function nvStage() {
+                    if (!fileLoaded()) return;
+
+                    // An invalid boot-args value is not staged: the existing entry
+                    // (if any) is left exactly as it is in the file.
+                    let bootArgsValid = true;
+                    if (bootArgsMode.value === "set") {
+                        if (bootArgsInput.value.trim() === "") {
+                            bootArgsValid = false;
+                            bootArgsHint.className = "hint warn";
+                            bootArgsHint.textContent =
+                                'Empty boot-args is not staged. Use "Not set by VMX" or "Delete from NVRAM" instead.';
+                        } else if (/[^\x20-\x7e]/.test(bootArgsInput.value)) {
+                            bootArgsValid = false;
+                            bootArgsHint.className = "hint warn";
+                            bootArgsHint.textContent = "boot-args must be printable ASCII; not staged.";
+                        }
+                    }
+                    if (bootArgsValid) {
+                        bootArgsHint.className = bootArgsHint.dataset.loadWarn ? "hint warn" : "hint";
+                        bootArgsHint.textContent = bootArgsHint.dataset.load || "";
+                    }
+
+                    const desired = nvEntries.map((e) => ({ ...e }));
+                    const touched = new Set();
+                    let aliasWant = getVmxKey(originalText, BOOT_ARGS_ALIAS); // unchanged unless edited
+
+                    // boot-args: "set" uses the alias; "none" removes both forms;
+                    // "delete" needs an indexed entry (the alias can't delete).
+                    if (bootArgsTouched && bootArgsValid) {
+                        if (bootArgsMode.value === "set") {
+                            aliasWant = vmxEncode(bootArgsInput.value.trim());
+                            nvApply(desired, BOOT_ARGS_ID, "none", touched);
+                        } else {
+                            aliasWant = null;
+                            nvApply(desired, BOOT_ARGS_ID, bootArgsMode.value, touched);
+                        }
+                    }
+                    // csr-active-config: same pattern as boot-args
+                    let csrAliasWant = getVmxKey(originalText, CSR_ALIAS);
+                    if (csrTouched) {
+                        if (csrMode.value === "set") {
+                            csrAliasWant = "0x" + csrValue.toString(16);
+                            nvApply(desired, CSR_ID, "none", touched);
+                        } else {
+                            csrAliasWant = null;
+                            nvApply(desired, CSR_ID, csrMode.value, touched);
+                        }
+                    }
+
+                    // Drop earlier NVRAM staging, then diff the alias and every key
+                    // of every index against the file.
+                    for (const key of Object.keys(pendingChanges)) {
+                        const k = key.toLowerCase();
+                        if (k.startsWith(NV_PREFIX) || k === BOOT_ARGS_ALIAS || k === CSR_ALIAS) {
+                            delete pendingChanges[key];
+                        }
+                    }
+                    if (aliasWant !== getVmxKey(originalText, BOOT_ARGS_ALIAS)) {
+                        pendingChanges[BOOT_ARGS_ALIAS] = aliasWant;
+                    }
+                    if (csrAliasWant !== getVmxKey(originalText, CSR_ALIAS)) {
+                        pendingChanges[CSR_ALIAS] = csrAliasWant;
+                    }
+                    for (const i of [...touched].sort((a, b) => a - b)) {
+                        const keys = nvEntryKeys(desired.find((e) => e.index === i));
+                        for (const [suffix, field] of NV_FIELDS) {
+                            const key = NV_PREFIX + i + suffix;
+                            const want = keys[field] !== null ? vmxEncode(keys[field]) : null;
+                            const have = getVmxKey(originalText, key);
+                            if (want !== have) {
+                                pendingChanges[key] = want;
+                            }
+                        }
+                    }
+                    refreshButtons();
+                }
+
+                cloakCheck.addEventListener("change", cloakStage);
+                bootArgsMode.addEventListener("change", () => {
+                    bootArgsTouched = true;
+                    if (bootArgsMode.value === "set" && bootArgsInput.value.trim() === "") bootArgsInput.value = BOOT_ARGS_RELEASE;
+                    renderBootArgs();
+                });
+                bootArgsInput.addEventListener("input", () => {
+                    bootArgsTouched = true;
+                    renderBootArgs();
+                });
+                csrMode.addEventListener("change", () => {
+                    csrTouched = true;
+                    renderCsr(false);
+                });
+
+                buildBootArgsChips();
+                buildCsrControls();
+                nvLoadFromText(null);
+
+                saveBtn.addEventListener("click", saveFile);
+
+                // ---------------------------------------------------------------
+                // Page-level behaviour
+                // ---------------------------------------------------------------
+
+                // Warn before closing or reloading the tab with unsaved changes.
+                window.addEventListener("beforeunload", (e) => {
+                    if (isDirty()) {
+                        e.preventDefault();
+                        e.returnValue = "";
+                    }
+                });
+
+                // Drag a .vmx onto the page to open it. Chrome/Edge/Brave can give
+                // us a writable handle, so in-place saving still works.
+                document.addEventListener("dragover", (e) => {
+                    if ([...(e.dataTransfer?.types || [])].includes("Files")) {
+                        e.preventDefault();
+                        document.body.classList.add("drop-active");
+                    }
+                });
+                document.addEventListener("dragleave", (e) => {
+                    if (e.relatedTarget === null) document.body.classList.remove("drop-active");
+                });
+                document.addEventListener("drop", async (e) => {
+                    e.preventDefault();
+                    document.body.classList.remove("drop-active");
+                    const item = e.dataTransfer?.items?.[0];
+                    const dropped = e.dataTransfer?.files?.[0];
+                    if (!dropped) return;
+                    if (!/\.vmx$/i.test(dropped.name)) {
+                        log("error", `"${dropped.name}" is not a .vmx file.`);
+                        return;
+                    }
+                    if (!confirmDiscard("Open another file")) return;
+                    try {
+                        let handle = null;
+                        if (item && item.getAsFileSystemHandle) {
+                            handle = await item.getAsFileSystemHandle();
+                        }
+                        fileHandle = handle && handle.kind === "file" ? handle : null;
+                        helperPath = null;
+                        const file = fileHandle ? await fileHandle.getFile() : dropped;
+                        loadIntoUI(file.name, await file.text());
+                    } catch (err) {
+                        log("error", "Could not open file: " + err.message);
+                    }
+                });
+
+                // initial state
+                renderCurrent();
+                refreshButtons();
+                if (helperToken) {
+                    // a .vmx given on the helper's command line opens straight away
+                    helperCall("initial").then(
+                        (data) => {
+                            if (data.path) helperLoaded(data);
+                        },
+                        (err) => log("error", "Could not open file: " + err.message),
+                    );
+                    helperPing();
+                    setInterval(helperPing, 15000);
+                }
+            })();
+        </script>
+    </body>
+</html>
